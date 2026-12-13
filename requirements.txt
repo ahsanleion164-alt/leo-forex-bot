@@ -1,0 +1,5 @@
+pyTelegramBotAPI
+google-genai
+Pillow
+pydantic
+flask
