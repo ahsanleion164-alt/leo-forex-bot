@@ -3,3 +3,7 @@ google-genai
 Pillow
 pydantic
 flask
+yfinance
+pandas
+matplotlib
+mplfinance
