@@ -102,7 +102,7 @@ def parse_market_input(text: str):
     else:
         return None, None, None
 
-# ================= লাইভ ডেটা ফেচার (Fixed Twelve Data API URL) =================
+# ================= লাইভ ডেটা ফেচার (Twelve Data API + yfinance Backup) =================
 def fetch_live_candles(td_sym: str, yf_sym: str, interval: str, outputsize: int = 230):
     if TWELVE_DATA_KEY:
         try:
@@ -133,7 +133,7 @@ def fetch_live_candles(td_sym: str, yf_sym: str, interval: str, outputsize: int 
         return df[["Open", "High", "Low", "Close"]].dropna(), "Yahoo Finance (Backup)"
     return None, None
 
-# ================= একটিভ ইন্ট্রাডে অ্যানালাইসিস ইঞ্জিন (৬-৭ ট্রেড/দিন উপযোগী) =================
+# ================= একটিভ ইন্ট্রাডে অ্যানালাইসিস ইঞ্জিন =================
 def run_active_sniper_analysis(td_sym: str, yf_sym: str, display_name: str):
     df_30m, source = fetch_live_candles(td_sym, yf_sym, "30min", 230)
     df_1h, _ = fetch_live_candles(td_sym, yf_sym, "1h", 230)
@@ -148,20 +148,16 @@ def run_active_sniper_analysis(td_sym: str, yf_sym: str, display_name: str):
     live_price = float(last['Close'])
     adx_val = float(last['ADX'])
 
-    # শুধু একদম মৃত/নিশ্চল মার্কেট (ADX < 12) ব্লক করবে
     if pd.isna(adx_val) or adx_val < 12:
         return f"⚠️ <b>NO TRADE (একদম স্থির মার্কেট)</b> — <code>{display_name}</code>\nLeo sir, মার্কেটে এখন একদমই ভলিউম নেই (ADX: <code>{adx_val:.1f}</code>)।"
 
-    # 1H এবং 30M ট্রেন্ড রেফারেন্স (হুবহু মিলতে বাধ্য করা হয়নি যাতে রিভার্সাল ও পুলব্যাক ট্রেডও পাওয়া যায়)
-    trend_1h = "BULLISH" if df_1h['Close'].iloc[-1] > df_1h['EMA50'].iloc[-1] else "BEARISH"
-    trend_30m = "BULLISH" if last['Close'] > last['EMA20'].iloc[-1] if isinstance(last['EMA20'], pd.Series) else last['Close'] > last['EMA20'] else "BEARISH"
+    trend_1h = "BULLISH" if float(df_1h['Close'].iloc[-1]) > float(df_1h['EMA50'].iloc[-1]) else "BEARISH"
+    trend_30m = "BULLISH" if live_price > float(last['EMA20']) else "BEARISH"
 
-    # স্ট্রাকচারাল SL ও TP হিসাব
     atr = float(last['ATR'])
     swing_high_50 = float(df_30m['High'].tail(50).max())
     swing_low_50 = float(df_30m['Low'].tail(50).min())
 
-    # Bullish ও Bearish উভয় সেটআপের জন্য নিরাপদ SL/TP রেফারেন্স
     bull_sl = min(float(df_30m['Low'].tail(10).min()), live_price - (1.6 * atr))
     bull_tp = live_price + ((live_price - bull_sl) * 2.0)
 
@@ -177,8 +173,8 @@ def run_active_sniper_analysis(td_sym: str, yf_sym: str, display_name: str):
     LIVE DATA ({source}):
     - Current Live Price: {live_price:.5f}
     - 1H Bias (vs 50 EMA): {trend_1h} | 30M Momentum (vs 20 EMA): {trend_30m}
-    - ADX Strength: {adx_val:.1f} | 30M RSI(14): {last['RSI']:.2f}
-    - 30M EMAs: EMA20={last['EMA20']:.5f}, EMA50={last['EMA50']:.5f}, EMA200={last['EMA200']:.5f}
+    - ADX Strength: {adx_val:.1f} | 30M RSI(14): {float(last['RSI']):.2f}
+    - 30M EMAs: EMA20={float(last['EMA20']):.5f}, EMA50={float(last['EMA50']):.5f}, EMA200={float(last['EMA200']):.5f}
     - 50-Candle Swing High: {swing_high_50:.5f} | Swing Low: {swing_low_50:.5f}
     - Reference Bullish SL: {bull_sl:.5f} | TP: {bull_tp:.5f}
     - Reference Bearish SL: {bear_sl:.5f} | TP: {bear_tp:.5f}
@@ -254,5 +250,3 @@ if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
     print("Leo Sir's Active Intraday Sniper Bot is running...")
     bot.infinity_polling()
-
-
