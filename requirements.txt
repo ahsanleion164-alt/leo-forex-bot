@@ -1,9 +1,9 @@
 pyTelegramBotAPI
 google-genai
 flask
+requests
 yfinance
 pandas
-pandas-ta
-pytz
 pydantic
+
 
