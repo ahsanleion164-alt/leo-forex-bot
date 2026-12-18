@@ -192,7 +192,7 @@ def run_active_sniper_analysis(td_sym: str, yf_sym: str, display_name: str):
 
     try:
         response = client.models.generate_content(
-            model="gemini-2.5-pro",
+            model="gemini-3.8-flash",
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
