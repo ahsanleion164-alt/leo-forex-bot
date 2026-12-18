@@ -24,7 +24,7 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Leo Sir's Active Intraday Forex & Crypto Bot is Alive!"
+    return "Leo Sir's Active Intraday Forex & Crypto Bot with Pips is Alive!"
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
@@ -64,6 +64,25 @@ def calculate_indicators(df):
     
     return df
 
+# ================= Exness পিপস ক্যালকুলেটর =================
+def calculate_pips(display_name: str, entry: float, sl: float, tp: float):
+    sl_diff = abs(entry - sl)
+    tp_diff = abs(tp - entry)
+    name_up = display_name.upper()
+    
+    if "XAU" in name_up or "GOLD" in name_up:
+        # Exness Gold: 0.10 = 1 Pip (1.00 = 10 Pips)
+        return round(sl_diff * 10, 1), round(tp_diff * 10, 1)
+    elif "XAG" in name_up or "SILVER" in name_up or "WTI" in name_up or "OIL" in name_up:
+        return round(sl_diff * 100, 1), round(tp_diff * 100, 1)
+    elif "BTC" in name_up or "ETH" in name_up:
+        return round(sl_diff, 1), round(tp_diff, 1)
+    elif "JPY" in name_up:
+        return round(sl_diff * 100, 1), round(tp_diff * 100, 1)
+    else:
+        # Standard Forex pairs (EUR/USD, GBP/USD etc.)
+        return round(sl_diff * 10000, 1), round(tp_diff * 10000, 1)
+
 # ================= আউটপুট স্কিমা =================
 class SniperSignal(BaseModel):
     decision: str = Field(description="Strictly 'UP', 'DOWN', or 'NO_TRADE'. Favor 'UP' or 'DOWN' whenever there is a reasonable intraday setup.")
@@ -76,7 +95,7 @@ class SniperSignal(BaseModel):
     smc_rsi_reason: str = Field(description="1 sharp sentence in Bengali about Liquidity Sweep, Order Block/FVG, and RSI.")
     no_trade_reason: str = Field(description="If NO_TRADE, explain briefly in Bengali why.")
 
-# ================= সিম্বল পার্সার (Forex + Gold + Oil + Crypto) =================
+# ================= সিম্বল পার্সার =================
 def parse_market_input(text: str):
     clean = text.upper().strip()
     pair_part = re.sub(r'\b(M30|30M|H1|1H|H4|4H|CHART|SIGNAL|PLEASE)\b', '', clean).strip()
@@ -102,7 +121,7 @@ def parse_market_input(text: str):
     else:
         return None, None, None
 
-# ================= লাইভ ডেটা ফেচার (Twelve Data API + yfinance Backup) =================
+# ================= লাইভ ডেটা ফেচার =================
 def fetch_live_candles(td_sym: str, yf_sym: str, interval: str, outputsize: int = 230):
     if TWELVE_DATA_KEY:
         try:
@@ -192,7 +211,7 @@ def run_active_sniper_analysis(td_sym: str, yf_sym: str, display_name: str):
 
     try:
         response = client.models.generate_content(
-            model="gemini-3.8-flash",
+            model="gemini-3.5-flash",
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -207,6 +226,7 @@ def run_active_sniper_analysis(td_sym: str, yf_sym: str, display_name: str):
             return f"⚠️ <b>NO TRADE (অপেক্ষা করুন)</b> — <code>{display_name}</code> (30M)\n\n💡 <b>কারণ:</b> {reason_safe}"
 
         dec = 2 if live_price > 50 else 5
+        sl_pips, tp_pips = calculate_pips(display_name, res.entry_price, res.stop_loss, res.take_profit)
         signal_label = "UP 🟢 (BUY)" if res.decision == "UP" else "DOWN 🔴 (SELL)"
 
         return (
@@ -215,8 +235,8 @@ def run_active_sniper_analysis(td_sym: str, yf_sym: str, display_name: str):
             f"📈 <b>সিগন্যাল:</b> {signal_label}\n"
             f"🎯 <b>অ্যাকুরেসি:</b> {res.accuracy_score}%\n\n"
             f"📍 <b>Entry:</b> <code>{res.entry_price:.{dec}f}</code>\n"
-            f"🛑 <b>Stop Loss (SL):</b> <code>{res.stop_loss:.{dec}f}</code>\n"
-            f"💰 <b>Take Profit (TP):</b> <code>{res.take_profit:.{dec}f}</code>\n\n"
+            f"🛑 <b>Stop Loss (SL):</b> <code>{res.stop_loss:.{dec}f}</code> (<b>{sl_pips} Pips</b>)\n"
+            f"💰 <b>Take Profit (TP):</b> <code>{res.take_profit:.{dec}f}</code> (<b>{tp_pips} Pips</b>)\n\n"
             f"🧠 <b>ডিপ অ্যানালাইসিস (৫০ ক্যান্ডেল ও MTF):</b>\n"
             f"• <b>ট্রেন্ড:</b> {html.escape(res.trend_reason)}\n"
             f"• <b>প্রাইস অ্যাকশন:</b> {html.escape(res.price_action_reason)}\n"
@@ -231,7 +251,7 @@ def run_active_sniper_analysis(td_sym: str, yf_sym: str, display_name: str):
 def welcome_user(message):
     bot.reply_to(
         message,
-        "Hello Leo sir! 👋\n\n<b>Market name please</b> (যেমন: <code>EURJPY</code>, <code>USDJPY</code>, <code>GOLD</code>, <code>USOIL</code>, <code>BTC</code>)।\n\nআমি রিয়েল-টাইম ডেটা ও ৫০টি ক্যান্ডেল বিশ্লেষণ করে একটিভ ইন্ট্রাডে সিগন্যাল দেব।",
+        "Hello Leo sir! 👋\n\n<b>Market name please</b> (যেমন: <code>EURJPY</code>, <code>USDJPY</code>, <code>GOLD</code>, <code>USOIL</code>, <code>BTC</code>)।\n\nআমি রিয়েল-টাইম ডেটা ও ৫০টি ক্যান্ডেল বিশ্লেষণ করে এক্সনেস পিপসসহ একটিভ সিগন্যাল দেব।",
         parse_mode="HTML"
     )
 
@@ -248,5 +268,6 @@ def handle_analysis(message):
 
 if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
-    print("Leo Sir's Active Intraday Sniper Bot is running...")
+    print("Leo Sir's Active Intraday Sniper Bot with Pips is running...")
     bot.infinity_polling()
+
