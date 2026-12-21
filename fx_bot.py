@@ -1,5 +1,6 @@
 import os
 import re
+import time
 import html
 import threading
 import requests
@@ -24,7 +25,7 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Leo Sir's Pro 1H+30M+15M Intraday Bot is Alive!"
+    return "Leo Sir's Pro 1H+30M+15M Auto-Fallback Bot is Alive!"
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
@@ -35,7 +36,7 @@ def calculate_indicators(df):
     df = df.copy()
     df['EMA20'] = df['Close'].ewm(span=20, adjust=False).mean()
     df['EMA50'] = df['Close'].ewm(span=50, adjust=False).mean()
-    df['EMA100'] = df['Close'].ewm(span=100, adjust=False).mean() # 30M-এর EMA100 = 1H-এর EMA50
+    df['EMA100'] = df['Close'].ewm(span=100, adjust=False).mean()
     
     delta = df['Close'].diff()
     gain = delta.clip(lower=0)
@@ -125,7 +126,6 @@ def fetch_live_candles(td_sym: str, yf_sym: str, interval: str = "30min", output
     if TWELVE_DATA_KEY:
         try:
             base_url = "https://api." + "twelvedata" + ".com" + "/time_series"
-
             params = {
                 "symbol": td_sym,
                 "interval": interval,
@@ -153,6 +153,44 @@ def fetch_live_candles(td_sym: str, yf_sym: str, interval: str = "30min", output
         return df[["Open", "High", "Low", "Close"]].dropna(), f"Yahoo Finance{api_status_note}"
     return None, None
 
+# ================= অটো-ফলব্যাক AI কল ফাংশন (503 এরর প্রতিরোধক) =================
+def generate_signal_with_fallback(prompt: str):
+    # এই মডেলগুলো পর্যায়ক্রমে চেষ্টা করবে যাতে একটি ব্যস্ত থাকলে (503) পরেরটি সাথে সাথে উত্তর দেয়
+    candidate_models = [
+        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-3.8-flash",
+        "gemini-2.5-flash"
+    ]
+    last_error = None
+    for model_name in candidate_models:
+        for attempt in range(2): # প্রতিটি মডেলে সর্বোচ্চ ২ বার চেষ্টা করবে
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=TradeSignal,
+                        temperature=0.2
+                    )
+                )
+                return response
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                if "503" in err_str or "UNAVAILABLE" in err_str or "overloaded" in err_str.lower():
+                    time.sleep(1.5) # সার্ভার ব্যস্ত থাকলে ১.৫ সেকেন্ড অপেক্ষা করে আবার চেষ্টা
+                    continue
+                elif "404" in err_str or "NOT_FOUND" in err_str:
+                    break # মডেল সাপোর্ট না করলে সাথে সাথে পরের মডেলে যাবে
+                elif "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                    break # এই মডেলের কোটা শেষ হলে পরের ফ্রি মডেলে যাবে
+                else:
+                    raise e
+    raise last_error
+
 # ================= ট্রিপল টাইমফ্রেম (1H + 30M + 15M) অ্যানালাইসিস ইঞ্জিন =================
 def run_active_market_analysis(td_sym: str, yf_sym: str, display_name: str):
     df_30m, source = fetch_live_candles(td_sym, yf_sym, "30min", 130)
@@ -170,14 +208,13 @@ def run_active_market_analysis(td_sym: str, yf_sym: str, display_name: str):
     if pd.isna(adx_val) or adx_val < 12:
         return f"⚠️ <b>NO TRADE (একদম স্থির মার্কেট)</b> — <code>{display_name}</code>\nLeo sir, মার্কেটে এখন ভলিউম নেই (ADX: <code>{adx_val:.1f}</code>)।"
 
-    # ৩টি টাইমফ্রেমের ট্রেন্ড (1H + 30M + 15M)
     trend_1h = "BULLISH" if live_price > float(last['EMA100']) else "BEARISH"
     trend_30m = "BULLISH" if live_price > float(last['EMA20']) else "BEARISH"
 
     if df_15m is not None and len(df_15m) >= 25:
         df_15m = calculate_indicators(df_15m)
         last_15 = df_15m.iloc[-1]
-        live_price = float(last_15['Close']) # ১৫-মিনিটের সবচেয়ে লেটেস্ট লাইভ প্রাইস
+        live_price = float(last_15['Close'])
         trend_15m = "BULLISH" if live_price > float(last_15['EMA20']) else "BEARISH"
         rsi_15m = f"{float(last_15['RSI']):.2f}"
     else:
@@ -186,7 +223,6 @@ def run_active_market_analysis(td_sym: str, yf_sym: str, display_name: str):
 
     atr = float(last['ATR'])
     
-    # ৫০ ক্যান্ডেলের স্ট্রাকচার এবং লিকুইডিটি সুইপ লজিক
     last_50 = df_30m.tail(50)
     prev_45 = last_50.iloc[:-5]
     recent_5 = last_50.iloc[-5:]
@@ -207,7 +243,6 @@ def run_active_market_analysis(td_sym: str, yf_sym: str, display_name: str):
     bear_sl = max(float(df_30m['High'].tail(10).max()), live_price + (1.6 * atr))
     bear_tp = live_price - ((bear_sl - live_price) * 2.0)
 
-    # AI-এর জন্য ঠিক শেষ ১৮টি ক্যান্ডেল
     candles_18 = df_30m[['Open', 'High', 'Low', 'Close', 'RSI']].tail(18).round(5).to_string()
 
     prompt = f"""
@@ -235,15 +270,7 @@ def run_active_market_analysis(td_sym: str, yf_sym: str, display_name: str):
     """
 
     try:
-        response = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=TradeSignal,
-                temperature=0.2
-            )
-        )
+        response = generate_signal_with_fallback(prompt)
         res = TradeSignal.model_validate_json(response.text)
 
         if res.decision == "NO_TRADE" or res.accuracy_score < 74:
@@ -270,7 +297,9 @@ def run_active_market_analysis(td_sym: str, yf_sym: str, display_name: str):
     except Exception as e:
         err_msg = str(e)
         if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
-            return "⏳ <b>Gemini API লিমিট সাময়িকভাবে শেষ!</b> Leo sir, ৩০-৬০ সেকেন্ড অপেক্ষা করে আবার চেষ্টা করুন (অথবা নতুন প্রজেক্টের API Key সেট করুন)।"
+            return "⏳ <b>Gemini API লিমিট সাময়িকভাবে শেষ!</b> Leo sir, ১ মিনিট অপেক্ষা করে আবার চেষ্টা করুন।"
+        if "503" in err_msg or "UNAVAILABLE" in err_msg:
+            return "⏳ <b>Google AI সার্ভার এই মুহূর্তে অতিরিক্ত ব্যস্ত!</b> ১০ সেকেন্ড পর আবার চেষ্টা করুন।"
         return f"❌ AI অ্যানালাইসিস এরর: {html.escape(err_msg)}"
 
 # ================= টেলিগ্রাম কমান্ড ও মেসেজ হ্যান্ডলার =================
@@ -296,6 +325,6 @@ def handle_analysis(message):
 
 if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
-    print("Leo Sir's Pro 1H+30M+15M Intraday Bot is running...")
+    print("Leo Sir's Pro 1H+30M+15M Auto-Fallback Bot is running...")
     bot.infinity_polling()
 
